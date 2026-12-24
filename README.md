@@ -43,7 +43,7 @@ Powered by [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-andr
                Your Termux tools
 ```
 
-The app runs as a **foreground service** so Android won't kill it when Termux is in the background. The abstract local socket namespace means only apps running under the same UID (Termux) can connect — no TCP port exposed, no extra permissions needed.
+The app runs as a **foreground service** so Android won't kill it when Termux is in the background. It listens on an abstract local `AF_UNIX` socket (`@usb_serial_bridge`) — no TCP port is exposed. See [Security & Android 14 Validation](#security--android-14-validation) for the cross-UID threat model.
 
 ## Install
 
@@ -189,6 +189,19 @@ adb logcat -s UsbSerialBridge:*
 | `Permission denied` | Didn't grant USB permission in the dialog |
 | Bridge socket not found | Service not started or crashed |
 | `socat: no such socket` | Make sure to use `@usb_serial_bridge` (with `@` prefix) |
+
+## Security & Android 14 Validation
+
+### Local socket threat model (cross-UID constraint)
+
+- Abstract `AF_UNIX` sockets (`@usb_serial_bridge`) are **not** isolated to a single UID by the Linux kernel. Because Termux runs under a different Android UID than this app, blindly rejecting `peerUid != Process.myUid()` would break Termux access.
+- `UsbSerialBridgeService.handleClient()` logs each connected client's peer UID and PID via `client.getPeerCredentials()` for audit visibility.
+- Treat this socket as accessible to other local apps where SELinux permits. Do not attach sensitive unattended hardware without physical control. A future opt-in hardening step is a shared session-token handshake (or configurable UID allowlist) between the app and Termux client scripts.
+
+### Compilation vs. physical Android 14+ testing
+
+- GitHub Actions (`assembleDebug`, plus advisory `testDebugUnitTest` and `lintDebug`) verifies **compilation and static checks only**.
+- It does **not** verify physical Android 14+ (API 34) runtime behavior: `connectedDevice` foreground service startup, USB-OTG attach broadcast handling, runtime USB permission dialogs, background survival, or bidirectional Termux `socat` throughput. Validate those on a physical Android 14+ device before production use.
 
 ## License
 

@@ -398,7 +398,12 @@ public class UsbSerialBridgeService extends Service {
 
     private void handleClient(LocalSocket client) {
         String clientLabel = "client@" + Integer.toHexString(System.identityHashCode(client));
-        Log.d(TAG, "Handling " + clientLabel);
+        try {
+            android.net.Credentials creds = client.getPeerCredentials();
+            Log.i(TAG, "Accepted " + clientLabel + " (uid=" + creds.getUid() + ", pid=" + creds.getPid() + ")");
+        } catch (IOException credErr) {
+            Log.d(TAG, "Handling " + clientLabel + " (peer credentials unavailable)");
+        }
 
         try {
             client.setSoTimeout(0);
