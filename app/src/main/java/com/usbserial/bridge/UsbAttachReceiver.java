@@ -7,6 +7,8 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.util.Log;
 
+import androidx.core.content.IntentCompat;
+
 /**
  * Broadcast receiver that listens for USB device attachment and
  * automatically starts the bridge service when a compatible device
@@ -19,7 +21,7 @@ public class UsbAttachReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
-            UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
             if (device != null) {
                 Log.i(TAG, "USB device attached: VID=0x" + Integer.toHexString(device.getVendorId())
                         + " PID=0x" + Integer.toHexString(device.getProductId()));

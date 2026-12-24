@@ -17,6 +17,8 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 
 import com.hoho.android.usbserial.driver.UsbSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialPort;
@@ -67,6 +69,7 @@ public class UsbSerialBridgeService extends Service {
     // Thread-safe: use AtomicReference so client handlers can atomically
     // read the current port and stopBridge() can swap to null before closing.
     private final AtomicReference<UsbSerialPort> serialPortRef = new AtomicReference<>(null);
+    private final Object usbWriteLock = new Object();
     private UsbSerialDriver serialDriver;
     private UsbDeviceConnection usbConnection;
     private UsbDevice usbDevice;
@@ -89,7 +92,7 @@ public class UsbSerialBridgeService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (!ACTION_USB_PERMISSION.equals(intent.getAction())) return;
-            UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
             boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
             Log.i(TAG, "USB permission " + (granted ? "granted" : "denied")
                     + " for " + (device != null ? device.getDeviceName() : "null"));
@@ -109,7 +112,7 @@ public class UsbSerialBridgeService extends Service {
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
                 if (device == null) return;
                 Log.i(TAG, "USB device attached: " + formatVidPid(device));
 
@@ -130,7 +133,7 @@ public class UsbSerialBridgeService extends Service {
                 }
 
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
                 if (device == null) return;
 
                 // Only act if this is the device we're currently bridged to
@@ -213,13 +216,23 @@ public class UsbSerialBridgeService extends Service {
             return;
         }
 
-        // Register receivers for permission and hotplug events
-        registerReceiver(usbPermissionReceiver, new IntentFilter(ACTION_USB_PERMISSION));
+        // Register receivers for permission and hotplug events (explicit export flag for Android 14+)
+        ContextCompat.registerReceiver(
+                this,
+                usbPermissionReceiver,
+                new IntentFilter(ACTION_USB_PERMISSION),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+        );
 
         IntentFilter hotplugFilter = new IntentFilter();
         hotplugFilter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         hotplugFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
-        registerReceiver(usbHotplugReceiver, hotplugFilter);
+        ContextCompat.registerReceiver(
+                this,
+                usbHotplugReceiver,
+                hotplugFilter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+        );
 
         // Probe for existing USB serial devices
         List<UsbSerialDriver> availableDrivers =
@@ -268,16 +281,24 @@ public class UsbSerialBridgeService extends Service {
 
         updateNotification("Stopped");
         broadcastStatus("stopped", "Bridge stopped");
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
     }
 
     // ── USB Permission & Device Opening ───────────────────────────────
 
     private void requestPermission(UsbDevice device) {
         Log.i(TAG, "Requesting USB permission for " + device.getDeviceName());
-        PendingIntent pi = PendingIntent.getBroadcast(
-                this, 0, new Intent(ACTION_USB_PERMISSION),
-                Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        Intent permIntent = new Intent(ACTION_USB_PERMISSION);
+        permIntent.setPackage(getPackageName());
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            flags |= PendingIntent.FLAG_MUTABLE;
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(this, 0, permIntent, flags);
         usbManager.requestPermission(device, pi);
         broadcastStatus("requesting_permission", "Requesting USB access...");
     }
@@ -381,7 +402,12 @@ public class UsbSerialBridgeService extends Service {
 
     private void handleClient(LocalSocket client) {
         String clientLabel = "client@" + Integer.toHexString(System.identityHashCode(client));
-        Log.d(TAG, "Handling " + clientLabel);
+        try {
+            android.net.Credentials creds = client.getPeerCredentials();
+            Log.i(TAG, "Accepted " + clientLabel + " (uid=" + creds.getUid() + ", pid=" + creds.getPid() + ")");
+        } catch (IOException credErr) {
+            Log.d(TAG, "Handling " + clientLabel + " (peer credentials unavailable)");
+        }
 
         try {
             client.setSoTimeout(0);
@@ -408,7 +434,9 @@ public class UsbSerialBridgeService extends Service {
                         if (n > 0) {
                             UsbSerialPort port = serialPortRef.get();
                             if (port != null) {
-                                port.write(buf, n, 5000);
+                                synchronized (usbWriteLock) {
+                                    port.write(buf, n, 5000);
+                                }
                             }
                         }
                     }
