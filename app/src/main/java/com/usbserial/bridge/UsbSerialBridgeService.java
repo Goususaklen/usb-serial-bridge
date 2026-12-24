@@ -281,7 +281,11 @@ public class UsbSerialBridgeService extends Service {
 
         updateNotification("Stopped");
         broadcastStatus("stopped", "Bridge stopped");
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
     }
 
     // ── USB Permission & Device Opening ───────────────────────────────
