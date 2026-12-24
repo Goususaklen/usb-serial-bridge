@@ -12,12 +12,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="USB Serial Bridge"
         android:icon="@android:drawable/ic_menu_share"
         android:supportsRtl="true"
         android:theme="@style/BridgeTheme"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
